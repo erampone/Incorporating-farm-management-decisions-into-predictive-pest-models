@@ -98,7 +98,7 @@ build_cum_full <- function(dat) {
 rmse <- function(obs, pred) sqrt(mean((obs - pred)^2, na.rm = TRUE))
 
 #fit distributions
-fit_dist <- function(train) {
+fit_dist_full <- function(train) {
   w <- function(x) round(x$propcol * 100)            # same rounding for all three
 
   dd.g <- fitdist(rep(train$bugDDs, w(train)), "gamma")
@@ -124,10 +124,10 @@ fit_dist <- function(train) {
   )
 }
 
-check <- fit_dist(training1)
+check <- fit_dist_full(training1)
 
 #evaluate fit
-fit_eval <- function(train, test) {
+fit_eval_full <- function(train, test) {
   w <- function(x) round(x$propcol * 100)            # same rounding for all three
 
   dd <- fitdist(rep(train$bugDDs, w(train)), "weibull")
@@ -141,7 +141,7 @@ fit_eval <- function(train, test) {
   )
 }
 
-check <- fit_eval(training1, testing1)
+check <- fit_eval_full(training1, testing1)
 ```
 
 #Cumulative proportions workflow - partial
@@ -164,9 +164,39 @@ build_cum_part <- function(dat) {
 }
 #RMSE
 rmse <- function(obs, pred) sqrt(mean((obs - pred)^2, na.rm = TRUE))
+
 #fit distributions
-fit_eval <- function(train, test) {
-  w <- function(x) round(x$propcol * 100)   
+fit_dist_part <- function(train) {
+  w <- function(x) round(x$propcol * 100)            
+
+  dd.g <- fitdist(rep(train$bugDDs, w(train)), "gamma")
+  dd.n <- fitdist(rep(train$bugDDs, w(train)), "norm")
+  dd.w <- fitdist(rep(train$bugDDs, w(train)), "weibull")
+  jd.g <- fitdist(rep(train$julian, w(train)), "gamma")
+  jd.n <- fitdist(rep(train$julian, w(train)), "norm")
+  jd.w <- fitdist(rep(train$julian, w(train)), "weibull")
+  rw.g <- fitdist(rep(train$rel_week + 7, w(train)), "gamma")
+  rw.n <- fitdist(rep(train$rel_week + 7, w(train)), "norm")
+  rw.w <- fitdist(rep(train$rel_week + 7, w(train)), "weibull")
+#create tibble of results
+  tibble(
+    AIC_dd.g = AIC(dd.g),
+    AIC_dd.n = AIC(dd.n),
+    AIC_dd.w = AIC(dd.w),#best
+    AIC_jd.g = AIC(jd.g),
+    AIC_jd.n = AIC(jd.n), #best
+    AIC_jd.w = AIC(jd.w),
+    AIC_rw.g = AIC(rw.g),
+    AIC_rw.n = AIC(rw.n),#best
+    AIC_rw.w = AIC(rw.w)
+  )
+}
+
+check <- fit_dist_part(training2)
+
+#fit evaluations
+fit_eval_part <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)            # same rounding for all three
 
   dd <- fitdist(rep(train$bugDDs, w(train)), "weibull")
   jd <- fitdist(rep(train$julian, w(train)), "norm")
@@ -181,116 +211,147 @@ fit_eval <- function(train, test) {
     n_test_obs     = nrow(test)
   )
 }
+
+check <- fit_eval_part(training2, testing2)
+```
+##predictions-partial season
+```{r}
+
+#predictions
+fit_predictions_part <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)
+
+  dd <- fitdist(rep(train$bugDDs,       w(train)), "weibull")
+  jd <- fitdist(rep(train$julian,       w(train)), "norm")
+  rw <- fitdist(rep(train$rel_week + 7, w(train)), "norm")
+
+  preds <- bind_rows(
+    tibble(scale = "Degree days",
+           time  = test$bugDDs,
+           pred_props = pweibull(test$bugDDs, dd$estimate[1], dd$estimate[2])),
+    tibble(scale = "Julian days",
+           time  = test$julian,
+           pred_props = pnorm(test$julian, jd$estimate[1], jd$estimate[2])),
+    tibble(scale = "Relative week",
+           time  = test$rel_week,                       # plot on the original scale
+           pred_props = pnorm(test$rel_week + 7, rw$estimate[1], rw$estimate[2]))
+  ) %>%
+    mutate(act_props = rep(test$cumpropcol, times = 3),
+           fieldID   = rep(test$fieldID,    times = 3))
+
+
+  #list(preds = preds, rmse = rmse_tbl)
+}
+
+predicts <- fit_predictions_part(training2, testing2)
+
 ```
 
-##Cumulative proportions with training/testing
+##Plot predictions - partial
 ```{r}
-###Full season###
-training1 <- build_cum_full(training)
-testing1 <- build_cum_full(testing)
+library(tidyverse)
 
+scale_levels <- c("Degree days", "Julian days", "Relative week")
 
-A <- fit_eval(training1, testing1) %>% mutate(scenario = "Train imputed -> test recorded full")
+# 1. Training and testing points in long format
+long_points <- function(dat, set) {
+  bind_rows(
+    tibble(scale = "Degree days",   time = dat$bugDDs,       cumprop = dat$cumpropcol),
+    tibble(scale = "Julian days",   time = dat$julian,       cumprop = dat$cumpropcol),
+    tibble(scale = "Relative week", time = dat$rel_week,     cumprop = dat$cumpropcol)
+  ) %>% mutate(set = set)
+}
 
-# B. Recorded only: leave-one-year-out within recorded fields
-B <- map_dfr(sort(unique(testing1$year)), function(y)
-       fit_eval(filter(testing1, year != y), filter(testing1, year == y)) %>% mutate(year = y)) %>%
-  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
-  mutate(scenario = "Recorded only (LOYO) full")
+points_df <- bind_rows(long_points(training2, "Training"),
+                       long_points(testing2,  "Testing")) %>%
+  mutate(scale = factor(scale, levels = scale_levels),
+         set   = factor(set, levels = c("Training", "Testing")))
 
-# C. Train on recorded, test on imputed (reverse cross-check)
-C <- fit_eval(training1, testing1) %>% mutate(scenario = "Train recorded -> test imputed full")
+# 2. Prediction curve (one row per time value, sorted so the line doesn't zigzag)
+curve_df <- predicts %>%
+  distinct(scale, time, pred_props) %>%
+  arrange(scale, time) %>%
+  mutate(scale = factor(scale, levels = scale_levels))
 
-##PARTIAL SEASON###
-training2 <- build_cum_part(training)
-testing2 <- build_cum_part(testing)
+# 3. Bands and medians, only for the scales that have them
+bands <- tibble(
+  scale  = factor(c("Degree days", "Julian days"), levels = scale_levels),
+  med    = c(1412.326, 252),
+  lo50   = c(1307.3733, 246),  hi50  = c(1504.7817, 258),
+  lo100  = c(865.9817, 210),   hi100 = c(1756.7373, 268)
+)
 
-D <- fit_eval(training2, testing2) %>% mutate(scenario = "Train imputed -> test recorded")
-
-# E. Recorded only: leave-one-year-out within recorded fields
-E <- map_dfr(sort(unique(testing2$year)), function(y)
-       fit_eval(filter(testing2, year != y), filter(testing2, year == y)) %>% mutate(year = y)) %>%
-  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
-  mutate(scenario = "Recorded only (LOYO)")
-
-# F. Train on recorded, test on imputed (reverse cross-check)
-F <- fit_eval(training2, testing2) %>% mutate(scenario = "Train recorded -> test imputed")
-
-check <- rbind(A, C, D, F)
-
+# 4. Plot
+ggplot() +
+  # shaded ranges (drawn first, so they sit behind the points)
+  geom_rect(data = bands, aes(xmin = lo100, xmax = hi100, ymin = -Inf, ymax = Inf),
+            fill = "gray", alpha = 0.2) +
+  geom_rect(data = bands, aes(xmin = lo50, xmax = hi50, ymin = -Inf, ymax = Inf),
+            fill = "gray", alpha = 0.4) +
+  geom_vline(data = bands, aes(xintercept = med), linewidth = 0.5) +
+  # points: training underneath, testing on top
+  geom_point(data = points_df,
+             aes(time, cumprop, colour = set, shape = set, alpha = set),
+             position = position_jitter(width = 0.1, height = 0)) +
+  # fitted curve
+  geom_line(data = curve_df, aes(time, pred_props), colour = "black", linewidth = 0.8) +
+  facet_wrap(~ scale, scales = "free_x") +
+  scale_colour_manual(values = c(Training = "darkgoldenrod", Testing = "cornflowerblue")) +
+  scale_shape_manual(values = c(Training = 8, Testing = 16)) +
+  scale_alpha_manual(values = c(Training = 0.4, Testing = 0.8)) +
+  labs(x = NULL, y = "Cumulative proportion of captures",
+       colour = NULL, shape = NULL, alpha = NULL) +
+  theme_classic() +
+  theme(legend.position = "bottom",
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 12))
 ```
 
 
 #Sensitivity analysis
 ```{r}
-imp <- build_cum_full(training1)
-rec <- build_cum_full(testing)
+###Full season###
+imp <- build_cum_full(norecvd)
+rec <- build_cum_full(yesrecvd)
 
 
-check <- bind_rows(A, B, C, D, E, F)
-
-```
-
-#partial
-
-```{r}
-training2 <- build_cum_part(training)
-testing2 <- build_cum_part(testing)
-
-D <- fit_eval(training2, testing2) %>% mutate(scenario = "Train imputed -> test recorded")
-
-# E. Recorded only: leave-one-year-out within recorded fields
-E <- map_dfr(sort(unique(rec$year)), function(y)
-       fit_eval(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
-  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
-  mutate(scenario = "Recorded only (LOYO)")
-
-# F. Train on recorded, test on imputed (reverse cross-check)
-F <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
-
-check <- bind_rows(A, B, C, D, E, F)
-
-```
-
-```{r}
-imp <- build_cum(norecvd)
-rec <- build_cum(yesrecvd)
-
-# A. Current design: train imputed, test recorded
-A <- fit_eval(imp, rec) %>% mutate(scenario = "Train imputed -> test recorded")
+A <- fit_eval_full(imp, rec) %>% mutate(scenario = "Train imputed -> test recorded")
 
 # B. Recorded only: leave-one-year-out within recorded fields
 B <- map_dfr(sort(unique(rec$year)), function(y)
-       fit_eval(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
+       fit_eval_full(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
   summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
   mutate(scenario = "Recorded only (LOYO)")
 
 # C. Train on recorded, test on imputed (reverse cross-check)
-C <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
+C <- fit_eval_full(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
 
-# D. All fields, LOYO, scored separately by group
-all_cum <- bind_rows(imp %>% mutate(vd = "imputed"), rec %>% mutate(vd = "recorded"))
-D <- map_dfr(sort(unique(all_cum$year)), function(y) {
-  tr <- filter(all_cum, year != y)
-  te <- filter(all_cum, year == y)
-  map_dfr(c("imputed", "recorded"), function(g)
-    fit_eval(tr, filter(te, vd == g)) %>% mutate(vd = g, year = y))
-}) %>%
-  group_by(vd) %>% summarise(across(starts_with("rmse"), mean)) %>%
-  mutate(scenario = paste("All data LOYO, scored on", vd))
+###Partial season###
+imp <- build_cum_part(norecvd)
+rec <- build_cum_part(yesrecvd)
 
-check <- bind_rows(A, B, C, D)
+# D. Current design: train imputed, test recorded
+D <- fit_eval_part(imp, rec) %>% mutate(scenario = "Train imputed -> test recorded")
+
+# E. Recorded only: leave-one-year-out within recorded fields
+E <- map_dfr(sort(unique(rec$year)), function(y)
+       fit_eval_part(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO)")
+
+# F. Train on recorded, test on imputed (reverse cross-check)
+F <- fit_eval_part(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
+
+
+check <- rbind(A, B, C, D, E, F)
+
 ```
 
-
-```
 
 #Captures post VD
-
 ```{r}
-#captures post VD
-
-ptw <- read.csv("C:/Users/emily/OneDrive/Documents/RamponeDis/Data/ptw_vd.csv")
+#load data
+ptw <- read.csv("Data/ptw_vd.csv")
 
 #sum of captures before VD including VD date
 filter(TRAP_COUNT_COOKED => 0)
