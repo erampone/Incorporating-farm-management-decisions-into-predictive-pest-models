@@ -1,0 +1,1001 @@
+---
+title: "PTWPMSReviews"
+format: html
+editor: visual
+---
+#add recorded vd flag
+```{r}
+library(tidyverse)
+
+ptw_vd <- read.csv("C:/Users/emily/OneDrive - Washington State University (email.wsu.edu)/Papers/popdynamics/ptw_vd.csv")
+
+aph <- read.csv("C:/Users/emily/OneDrive - Washington State University (email.wsu.edu)/Papers/popdynamics/clean/CLEAN_APHID.csv")
+
+ptw_vd <- ptw_vd %>%
+  mutate(row_id = paste0(route_name, SURVEY_DATE),
+         SURVEY_DATE = ymd(SURVEY_DATE))
+
+aph_vd <- aph %>%
+  mutate(recordedvd = case_when(
+     TRAP_COUNT_RAW == "vine dead" ~ 1,
+    TRAP_COUNT_RAW == "H" ~ 1,
+    TRAP_COUNT_RAW == "X" ~ 1,
+    TRAP_COUNT_RAW == "VK" ~ 1,
+    TRUE ~ 0), 
+    route_name = paste0(FIELD.ID, year)) %>%
+  group_by(route_name) %>%
+  mutate(recordedvd = any(recordedvd == 1))
+
+ptw_vd <- ptw_vd %>%
+  #group_by(route_name) %>%
+  left_join(select(aph_vd, row_id, recordedvd), by = "row_id")
+
+```
+
+#Sensitivity analysis division
+```{r}
+norecvd <- ptw_vd %>%
+  filter(recordedvd == FALSE)
+
+yesrecvd <- ptw_vd %>%
+  filter(recordedvd == TRUE)
+```
+
+#testing/training by year
+
+```{r}
+library(tidyverse)
+
+set.seed(59)
+
+ptw <- read.csv("C:/Users/emily/OneDrive/Documents/RamponeDis/Data/ptw_vd.csv")
+
+# Define the proportion for training set
+train_size <- 0.7 #70% for training
+
+# Sample fields within each year
+train_fields <- ptw |>
+  distinct(year, fieldID) |>
+  group_by(year) |>
+  slice_sample(prop = train_size) |>
+  ungroup()
+
+# Split the full data by matching on year + fieldID
+training <- ptw |> semi_join(train_fields, by = c("year", "fieldID"))
+testing  <- ptw |> anti_join(train_fields, by = c("year", "fieldID"))
+
+
+
+# Check the sizes
+nrow(training)  
+nrow(testing)   
+
+```
+
+#Captures post VD
+
+```{r}
+#captures post VD
+
+ptw <- read.csv("C:/Users/emily/OneDrive/Documents/RamponeDis/Data/ptw_vd.csv")
+
+#sum of captures before VD including VD date
+filter(TRAP_COUNT_COOKED => 0)
+
+pre <- sum(ptw$TRAP_COUNT_COOKED[ptw$rel_week <= 0 ])
+#sum of captures post VD
+post <- sum(ptw$TRAP_COUNT_COOKED[ptw$rel_week > 0 ])
+
+#proportion
+post/(pre+post)
+
+ptw %>%
+  filter(TRAP_COUNT_COOKED >= 0) %>%
+  arrange(rel_week) %>%
+  ggplot(aes(rel_week, cumsum(TRAP_COUNT_COOKED)/sum(TRAP_COUNT_COOKED))) +
+  geom_point( col = "black", alpha = 0.3) + 
+  geom_vline(xintercept = 0, color = "red") +
+  ggtitle("Captures pre and post VD") + 
+  xlab("Relative Week") + 
+  ylab("Cumulative Captures")  +
+  theme_minimal()
+
+```
+
+#Full season
+
+##Cumulative proportions calculate
+```{r}
+###TRAINING###
+#calculate cumulative proportions for training
+training1 <- training %>%
+  filter(TRAP_COUNT_COOKED >= 0) %>%
+  group_by(fieldID) %>%
+  filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>% #must have captured a ptw on at least 3 separate occassions
+         #sum(TRAP_COUNT_COOKED) > 14) %>% #must have captured at least 14 over the course of the season
+  mutate(date = ymd(date)) %>%
+  arrange(date, .group_by = TRUE) %>%
+  mutate(cumpropcol=
+           cumsum(TRAP_COUNT_COOKED)/sum(TRAP_COUNT_COOKED), 
+         cumpropcol=
+           replace_na(cumpropcol, 0), 
+         cumsumcol = cumsum(TRAP_COUNT_COOKED), 
+         propcol = TRAP_COUNT_COOKED/sum(TRAP_COUNT_COOKED), 
+         propcol = replace_na(propcol, 0)) %>%
+  ungroup()
+
+
+#relative julian
+#field_id with julian day of vine death
+#jul_vd <- training1 %>%
+#  filter(rel_week == 0) %>%
+ # mutate(jul_vd = julian) %>%
+  #dplyr:: select(fieldID, jul_vd)
+#rejoined with full training set
+#checkit <- training1 %>% 
+ # left_join(jul_vd, join_by(fieldID))
+#calculate relative julian
+#training1 <- checkit %>%
+ # mutate(rel_jul = julian - jul_vd)
+
+###TESTING####
+#calculate cumulative proportions for testing
+testing1 <- testing %>%
+  group_by(fieldID) %>%
+  filter(TRAP_COUNT_COOKED >= 0) %>%
+  filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>%
+        # sum(TRAP_COUNT_COOKED) > 14) %>%
+  mutate(date = ymd(date)) %>%
+  arrange(date, .group_by = TRUE) %>%
+  mutate(cumpropcol=
+           cumsum(TRAP_COUNT_COOKED)/sum(TRAP_COUNT_COOKED), 
+         cumpropcol=
+           replace_na(cumpropcol, 0), 
+         cumsumcol = cumsum(TRAP_COUNT_COOKED), 
+         propcol = TRAP_COUNT_COOKED/sum(TRAP_COUNT_COOKED), 
+         propcol = replace_na(propcol, 0)) %>%
+  ungroup()
+
+#determine julian day vd
+#jul_vd <- testing1 %>%
+ # filter(rel_week == 0) %>%
+  #mutate(jul_vd = julian) %>%
+  #dplyr:: select(fieldID, jul_vd)
+#rejoined with full training set
+#checkit <- testing1 %>% 
+ # left_join(jul_vd, join_by(fieldID))
+#calculate relative julian day
+#testing1 <- checkit %>%
+ # mutate(rel_jul = julian - jul_vd)
+
+```
+
+##Parameter estimation
+
+```{r}
+library(fitdistrplus)
+
+#find parameters
+ptwvec <-  rep(training1$bugDDs, times = training1$propcol*100)
+
+hist(ptwvec, breaks = seq(0, 1800, 10), freq = FALSE)
+
+#julian
+ptwvecj <-  rep(training1$julian, times = round(training1$propcol*100))
+
+hist(ptwvecj, breaks = seq(100, 310, 1), freq = FALSE)
+
+#relative week
+ptwvecrw <-  rep((training1$rel_week + 25), times = round(training1$propcol*100))
+
+hist(ptwvecrw, breaks = seq(0, 35, 1), freq = FALSE)
+
+#relative julian
+#ptwvecrj <- rep((training1$rel_jul + 25), times = round(training1$cumpropcol*100))
+
+#hist(ptwvecrj, breaks = seq(-150, 100, 10), freq = FALSE)
+
+
+####FIT PARAMETERS#####
+#find parameters using fitdistplus for gamma, normal, and 2-parameter weibull
+#Degree days
+fitg <- fitdist(ptwvec, "gamma")
+fitn <- fitdist(ptwvec, "norm")
+fitw <- fitdist(ptwvec, "weibull")
+AIC(fitg) 
+AIC(fitn)
+AIC(fitw) #best
+#Julian days
+fitg_j <- fitdist(ptwvecj, "gamma")
+fitn_j <- fitdist(ptwvecj, "norm")
+fitw_j <- fitdist(ptwvecj, "weibull")
+AIC(fitg_j)
+AIC(fitn_j) 
+AIC(fitw_j) #best
+#Reltive week
+fitg_rw <- fitdist(ptwvecrw, "gamma")
+fitn_rw <- fitdist(ptwvecrw, "norm")
+fitw_rw <- fitdist(ptwvecrw, "weibull")
+AIC(fitg_rw)
+AIC(fitn_rw) 
+AIC(fitw_rw) #best
+
+#density plot
+plot.legend <- c("gamma", "Weibull", "Gaussian")
+denscomp(list(fitg_rw, fitw_rw, fitn_rw), legendtext = plot.legend)
+
+```
+##Predictions
+```{r}
+#calculate predictions using the best fit model from above for degree days, julian days, and relative weeks. 
+
+#degree day predictions
+predw <- pweibull(testing1$bugDDs, 
+                  shape = fitw$estimate[1], 
+                  scale = fitw$estimate[2])
+
+predw_df <- as.data.frame(cbind(testing1$bugDDs,testing1$cumpropcol, predw))
+colnames(predw_df) <- c("bugDDs", "act_props", "pred_props")
+
+ggplot(predw_df) +
+  geom_point(data = testing1, aes(bugDDs, cumpropcol)) +
+  geom_line(data = predw_df, aes(bugDDs, predw, color = "red"))
+
+#julian day predictions
+predw_j <- pweibull(testing1$julian, 
+                    shape = fitw_j$estimate[1], 
+                    scale = fitw_j$estimate[2])
+
+predw_j_df <- as.data.frame(cbind(testing1$julian, testing1$cumpropcol, predw_j))
+colnames(predw_j_df) <- c("julian", "act_props", "pred_props")
+
+ggplot() +
+  geom_point(data = testing1, aes(julian, cumpropcol)) +
+  geom_line(data = predw_j_df, aes(julian, pred_props, color = "red"))
+
+
+##relative week predictions
+predw_rw <- pweibull((testing1$rel_week+ 25), 
+                     shape = fitw_rw$estimate[1], 
+                     scale = fitw_rw$estimate[2])
+
+predw_df_rw <- as.data.frame(cbind((testing1$rel_week + 25), testing1$cumpropcol, predw_rw))
+
+colnames(predw_df_rw) <- c("week", "act_props", "pred_props")
+
+ggplot() +
+  geom_point(data = testing1, aes((rel_week +25), cumpropcol)) +
+  geom_line(data = predw_df_rw, aes(week, pred_props, color = "red"))
+
+```
+
+#rmse
+
+```{r}
+#bugdds
+#mean square error
+mse <- mean((predw_df$act_props - predw_df$pred_props)^2)
+#root mean square error
+rmse_bugdds <- sqrt(mse)
+rmse_bugdds
+
+#julian
+#mean square error
+mse_j <- mean((predw_j_df$act_props - predw_j_df$pred_props)^2)
+#root mean square error
+rmse_j <- sqrt(mse_j)
+rmse_j
+
+#rel_week
+#mean square error
+mse_rw <- mean((predw_df_rw$act_props - predw_df_rw$pred_props)^2)
+#root mean square error
+rmse_rw <- sqrt(mse_rw)
+rmse_rw
+
+
+```
+
+#Partial
+##cumulative proportions calculate
+```{r}
+#calculate cumulative proportions based on relative week
+training2 <- training %>%
+  group_by(fieldID) %>%
+  arrange(julian, .group_by = TRUE) %>%
+  filter(TRAP_COUNT_COOKED > -1, #only include weeks when sampling occurred
+         rel_week > -7, #limit to the 6 weeks prior to vine kill to vine kill
+         rel_week < 1) %>% 
+  filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>% #must have captured ptw on at least 3 occasions in order to see  a trend in the cumulative proportion line
+        # sum(TRAP_COUNT_COOKED) > 14) %>%# week 6 until VD
+  mutate(cumpropcol=
+           cumsum(TRAP_COUNT_COOKED)/sum(TRAP_COUNT_COOKED), 
+         cumpropcol=
+           replace_na(cumpropcol, 0), 
+         cumsumcol = cumsum(TRAP_COUNT_COOKED), 
+         propcol = TRAP_COUNT_COOKED/sum(TRAP_COUNT_COOKED), 
+         replace_na(propcol, 0)) %>%
+  mutate(first_1_index = match(TRUE, cumpropcol >= 1)) %>%
+  mutate(first_1_index = if_else(is.na(first_1_index), n(), first_1_index)) %>%
+  filter(row_number() <= first_1_index) %>%
+  ungroup()
+
+
+
+#calculate cumulative proportions based on second generation according to diego's method of determining generations
+
+#calculate cumulative proportions
+testing2 <- testing %>%
+  group_by(fieldID) %>%
+  arrange(julian, .group_by = TRUE) %>%
+  filter(TRAP_COUNT_COOKED > -1, #only include weeks hen sampling occurred
+         rel_week > -7, 
+         rel_week < 1
+         #needed to catch on at least 3 ccassions
+  ) %>% 
+  filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>% 
+        # sum(TRAP_COUNT_COOKED) > 14) %>%
+  mutate( 
+    cumpropcol=
+      cumsum(TRAP_COUNT_COOKED)/sum(TRAP_COUNT_COOKED), 
+    cumpropcol=
+      replace_na(cumpropcol, 0), 
+    cumsumcol = cumsum(TRAP_COUNT_COOKED), 
+    propcol = TRAP_COUNT_COOKED/sum(TRAP_COUNT_COOKED)) %>%
+  mutate(first_1_index = match(TRUE, cumpropcol >= 1)) %>%
+  mutate(first_1_index = if_else(is.na(first_1_index), n(), first_1_index)) %>%
+  filter(row_number() <= first_1_index) %>%
+  ungroup()
+
+```
+
+##Parameter estimation
+```{r}
+library(fitdistrplus)
+
+#find parameters
+ptwvec <-  rep(training2$bugDDs, times = training2$propcol*100)
+
+hist(ptwvec, breaks = seq(0, 1800, 10), freq = FALSE)
+
+#julian
+ptwvecj <-  rep(training2$julian, times = round(training2$propcol*100))
+
+hist(ptwvecj, breaks = seq(100, 310, 1), freq = FALSE)
+
+#relative week
+ptwvecrw <-  rep((training2$rel_week+7), times = round(training2$propcol*100))
+
+hist(ptwvecrw, breaks = seq(0, 7, 1), freq = FALSE)
+
+####FIT PARAMETERS#####
+#find parameters using fitdistplus for gamma, normal, and 2-parameter weibull
+#Degree days
+fitg <- fitdist(ptwvec, "gamma")
+fitn <- fitdist(ptwvec, "norm")
+fitw <- fitdist(ptwvec, "weibull")
+AIC(fitg) 
+AIC(fitn)
+AIC(fitw) #best
+#Julian days
+fitg_j <- fitdist(ptwvecj, "gamma")
+fitn_j <- fitdist(ptwvecj, "norm")
+fitw_j <- fitdist(ptwvecj, "weibull")
+AIC(fitg_j)
+AIC(fitn_j) #best
+AIC(fitw_j) 
+#Relative week
+fitg_rw <- fitdist(ptwvecrw, "gamma")
+fitn_rw <- fitdist(ptwvecrw, "norm")
+fitw_rw <- fitdist(ptwvecrw, "weibull")
+AIC(fitg_rw)
+AIC(fitn_rw) #best
+AIC(fitw_rw) 
+
+#density plot
+plot.legend <- c("gamma", "Weibull", "Gaussian")
+denscomp(list(fitg_rw, fitw_rw, fitn_rw), legendtext = plot.legend)
+
+
+```
+
+##Predictions
+```{r}
+##DEGREE DAYS##
+#preditcions
+predw <- pweibull(testing2$bugDDs, 
+                  shape = fitw$estimate[1], 
+                  scale = fitw$estimate[2])
+
+predw_df <- as.data.frame(cbind(testing2$bugDDs,testing2$cumpropcol, predw))
+colnames(predw_df) <- c("bugDDs", "act_props", "pred_props")
+
+#plot it
+ggplot() +
+  geom_point(data = testing2, aes(bugDDs, cumpropcol, colour = "testing"), alpha = .8) + #testing
+  geom_point(data = training2, aes(bugDDs, cumpropcol, colour = "training"), alpha = .5, shape = 8) + #training
+   geom_rect(aes(xmin = 1307.3733  , xmax = 1504.7817 , ymin=-Inf, ymax=Inf), fill = "gray", alpha = 0.6) +
+  geom_rect(aes(xmin = 865.9817   , xmax = 1756.7373   , ymin=-Inf, ymax=Inf), fill = "gray", alpha = 0.2) +
+  #facet_wrap(~region, scale = "free") +
+  geom_vline(xintercept = 1412.326 ) + #median
+  geom_vline(xintercept = c(1307.3733, 1504.7817), linetype="dashed", col = "darkgray") + #middle %50
+  geom_vline(xintercept = c(865.9817, 1756.7373), linetype="dashed", col = "darkgray") + #full %100
+  geom_line(color = "black", data = predw_df, aes(x = bugDDs, y = pred_props)) +
+  theme_classic() +
+  labs(title = "Degree Days Weibull Curve") + 
+  xlab("Degree Days") + 
+  ylab("Cumulative Proportion of Captures") +
+  scale_colour_manual(name = 'Points', 
+         values=c("testing" = 'cornflowerblue', "training" = 'darkgoldenrod'), labels = c('Testing','Training'))
+
+###JULIAN DAYS##
+#predictions
+#julian predictions
+predn_j <- pnorm(testing2$julian, 
+                  mean = fitn_j$estimate[1], 
+                  sd = fitn_j$estimate[2])
+
+
+predn_j_df <- as.data.frame(cbind(testing2$julian, testing2$cumpropcol, predn_j))
+colnames(predn_j_df) <- c("julian", "act_props", "pred_props")
+
+#plot it
+ggplot() +
+  geom_point(data = testing2, aes(julian, cumpropcol, color = "testing"), alpha = .8) + #testing
+  geom_point(data = training2, aes(julian, cumpropcol, color = "training"), alpha = .3, shape = 8) + #training
+   geom_rect(aes(xmin = 246, xmax = 258, ymin=-Inf, ymax=Inf), fill = "gray", alpha = 0.5) +
+  geom_rect(aes(xmin = 210, xmax = 268, ymin=-Inf, ymax=Inf), fill = "gray", alpha = 0.2) +
+  #facet_wrap(~region, scale = "free") +
+  geom_vline(xintercept = 252, col="black") +
+  geom_vline(xintercept = c(210, 268), linetype="dashed", col = "darkgray") +
+  geom_vline(xintercept = c(246, 258), linetype="dashed", col = "darkgray") +
+  geom_line(color = "black", data = predn_j_df, aes(x = julian, y = pred_props)) +
+ 
+  #facet_wrap(~region, scale = "free") +
+  theme_classic() +
+  labs(title = "Julian Days Normal Curve") + 
+  xlab("Julian Days") + 
+  ylab("Cumulative Proportion of Captures") +
+scale_colour_manual(name = 'Points', 
+         values=c("testing" = 'cornflowerblue', "training" = 'darkgoldenrod'), labels = c('Testing','Training'))
+  #labs(colour = "Region")
+
+
+
+##REALTIVE WEEKS##
+#predictions
+predn_rw <- pnorm((testing2$rel_week + 7), 
+                   mean = fitn_rw$estimate[1], 
+                   sd = fitn_rw$estimate[2])
+
+predn_df_rw <- as.data.frame(cbind((testing2$rel_week), testing2$cumpropcol, predn_rw))
+
+colnames(predn_df_rw) <- c("week", "act_props", "pred_props")
+
+#plot it 
+ggplot() +
+  geom_point(data = testing2, aes(rel_week, cumpropcol, color = "testing"), alpha = .8, position = position_jitter(.2)) + #testing
+  geom_point(data = training2, aes(rel_week, cumpropcol, color = "training"), alpha = .3, shape = 8, position = position_jitter(.2)) + #training
+  geom_line(color = "black", data = predn_df_rw, aes(week, pred_props)) +
+  #facet_wrap(~region, scale = "free") +
+  theme_classic() +
+  labs(title = "Relative Weeks Normal Curve") + 
+  xlab("Relative Weeks") + 
+  ylab("Cumulative Proportion of Captures") + 
+  scale_colour_manual(name = 'Points', 
+         values=c("testing" = 'cornflowerblue', "training" = 'darkgoldenrod'), labels = c('Testing','Training')) 
+
+
+```
+
+##RMSE
+```{r}
+#degree days
+#mean square error #normal
+mse <- mean((predw_df$act_props - predw_df$pred_props)^2)
+#root mean square error
+rmse <- sqrt(mse)
+rmse #0.3165123
+#0.3036533 # 11/23/26
+
+#Julian day
+#root mean square error
+#mean square error
+mse_j <- mean((predn_j_df$act_props - predn_j_df$pred_props)^2)
+#root mean square error
+rmse_j <- sqrt(mse_j)
+rmse_j #0.2392183
+#0.2717355 # 11/23/26
+
+#Relative week
+#root mean square error
+#mean square error 
+mse <- mean((predn_df_rw$act_props - predn_df_rw$pred_props)^2)
+#root mean square error
+rmse <- sqrt(mse)
+rmse #0.2068787 #11/23/26
+
+```
+#Sensitivity analysis
+###Full season
+```{r}
+build_cum_full <- function(dat) {
+  dat %>%
+    group_by(fieldID, year) %>%                      # add year if fields recur across seasons
+    arrange(julian, .by_group = TRUE) %>%            # .by_group, not .group_by
+    filter(TRAP_COUNT_COOKED > -1, rel_week > -13, rel_week < 1) %>%
+    filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>%
+    mutate(cumsumcol  = cumsum(TRAP_COUNT_COOKED),
+           cumpropcol = replace_na(cumsumcol / sum(TRAP_COUNT_COOKED), 0),
+           propcol    = TRAP_COUNT_COOKED / sum(TRAP_COUNT_COOKED),
+           first_1    = match(TRUE, cumpropcol >= 1),
+           first_1    = if_else(is.na(first_1), n(), first_1)) %>%
+    filter(row_number() <= first_1) %>%
+    ungroup()
+}
+
+rmse <- function(obs, pred) sqrt(mean((obs - pred)^2, na.rm = TRUE))
+
+fit_eval <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)            # same rounding for all three
+
+  dd <- fitdist(rep(train$bugDDs, w(train)), "weibull")
+  jd <- fitdist(rep(train$julian, w(train)), "norm")
+  rw <- fitdist(rep(train$rel_week + 13, w(train)), "norm")
+
+  tibble(
+    rmse_dd = rmse(test$cumpropcol, pweibull(test$bugDDs, dd$estimate[1], dd$estimate[2])),
+    rmse_jd = rmse(test$cumpropcol, pnorm(test$julian, jd$estimate[1], jd$estimate[2])),
+    rmse_rw = rmse(test$cumpropcol, pnorm(test$rel_week + 7, rw$estimate[1], rw$estimate[2])),
+    n_train_fields = n_distinct(train$fieldID),
+    n_test_fields  = n_distinct(test$fieldID),
+    n_test_obs     = nrow(test)
+  )
+}
+
+```
+
+
+###partial
+```{r}
+build_cum_part <- function(dat) {
+  dat %>%
+    group_by(fieldID, year) %>%                      # add year if fields recur across seasons
+    arrange(julian, .by_group = TRUE) %>%            # .by_group, not .group_by
+    filter(TRAP_COUNT_COOKED > -1, rel_week > -7, rel_week < 1) %>%
+    filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>%
+    mutate(cumsumcol  = cumsum(TRAP_COUNT_COOKED),
+           cumpropcol = replace_na(cumsumcol / sum(TRAP_COUNT_COOKED), 0),
+           propcol    = TRAP_COUNT_COOKED / sum(TRAP_COUNT_COOKED),
+           first_1    = match(TRUE, cumpropcol >= 1),
+           first_1    = if_else(is.na(first_1), n(), first_1)) %>%
+    filter(row_number() <= first_1) %>%
+    ungroup()
+}
+
+rmse <- function(obs, pred) sqrt(mean((obs - pred)^2, na.rm = TRUE))
+
+fit_eval <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)            # same rounding for all three
+
+  dd <- fitdist(rep(train$bugDDs, w(train)), "weibull")
+  jd <- fitdist(rep(train$julian, w(train)), "norm")
+  rw <- fitdist(rep(train$rel_week + 7, w(train)), "norm")
+
+  tibble(
+    rmse_dd = rmse(test$cumpropcol, pweibull(test$bugDDs, dd$estimate[1], dd$estimate[2])),
+    rmse_jd = rmse(test$cumpropcol, pnorm(test$julian, jd$estimate[1], jd$estimate[2])),
+    rmse_rw = rmse(test$cumpropcol, pnorm(test$rel_week + 7, rw$estimate[1], rw$estimate[2])),
+    n_train_fields = n_distinct(train$fieldID),
+    n_test_fields  = n_distinct(test$fieldID),
+    n_test_obs     = nrow(test)
+  )
+}
+```
+
+#sensitivity
+#full
+```{r}
+imp <- build_cum_full(norecvd)
+rec <- build_cum_full(yesrecvd)
+
+D <- fit_eval(imp, rec) %>% mutate(scenario = "Train imputed -> test recorded full")
+
+# B. Recorded only: leave-one-year-out within recorded fields
+E <- map_dfr(sort(unique(rec$year)), function(y)
+       fit_eval(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO) full")
+
+# C. Train on recorded, test on imputed (reverse cross-check)
+F <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed full")
+
+check <- bind_rows(A, B, C, D, E, F)
+
+```
+
+
+#partial
+```{r}
+imp <- build_cum_part(norecvd)
+rec <- build_cum_part(yesrecvd)
+
+A <- fit_eval(imp, rec) %>% mutate(scenario = "Train imputed -> test recorded")
+
+# B. Recorded only: leave-one-year-out within recorded fields
+B <- map_dfr(sort(unique(rec$year)), function(y)
+       fit_eval(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO)")
+
+# C. Train on recorded, test on imputed (reverse cross-check)
+C <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
+
+check <- bind_rows(A, B, C)
+```
+
+
+```{r}
+imp <- build_cum(norecvd)
+rec <- build_cum(yesrecvd)
+
+# A. Current design: train imputed, test recorded
+A <- fit_eval(imp, rec) %>% mutate(scenario = "Train imputed -> test recorded")
+
+# B. Recorded only: leave-one-year-out within recorded fields
+B <- map_dfr(sort(unique(rec$year)), function(y)
+       fit_eval(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO)")
+
+# C. Train on recorded, test on imputed (reverse cross-check)
+C <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
+
+# D. All fields, LOYO, scored separately by group
+all_cum <- bind_rows(imp %>% mutate(vd = "imputed"), rec %>% mutate(vd = "recorded"))
+D <- map_dfr(sort(unique(all_cum$year)), function(y) {
+  tr <- filter(all_cum, year != y)
+  te <- filter(all_cum, year == y)
+  map_dfr(c("imputed", "recorded"), function(g)
+    fit_eval(tr, filter(te, vd == g)) %>% mutate(vd = g, year = y))
+}) %>%
+  group_by(vd) %>% summarise(across(starts_with("rmse"), mean)) %>%
+  mutate(scenario = paste("All data LOYO, scored on", vd))
+
+check <- bind_rows(A, B, C, D)
+```
+
+
+#Conditional probability
+```{r}
+library(tidyverse)
+ptw <- read.csv("C:/Users/emily/OneDrive/Documents/RamponeDis/Data/ptw_vd.csv")
+
+#how many fields will we lose by limiting early season to -12 to -5 weeks to vine death?
+#this will eliminate 2 fields (fields 395 and 400)
+check <- ptw %>%
+  group_by(fieldID) %>%
+  mutate(reweekmin = min(rel_week))
+
+ptwmod <- ptw %>%
+  filter(rel_week > -13) %>% #look at only the 8 weeks leading to the late season to standardize the timeframe. 
+  mutate(
+    earlate  = case_when(
+      rel_week < -4 ~ "early",
+      rel_week >= -4 ~ "late"
+    ))
+
+ptwmod1 <- ptwmod %>%
+  filter(TRAP_COUNT_COOKED >= 0, rel_week < 1) %>%
+  group_by(fieldID, year, earlate) %>%
+  mutate(elsum = sum(TRAP_COUNT_COOKED)) %>%
+  distinct(fieldID, year, earlate, elsum, region)
+
+ptwmod2 <- ptwmod1 %>%
+  pivot_wider(names_from = earlate, values_from = elsum) %>%
+  ungroup() %>%
+  filter(!is.na(early), !is.na(late))
+
+
+
+
+
+
+```
+
+##P(Late ≥ threshold | Early ≥ threshold)
+```{r}
+cond_prob_func <- function(dat) {
+  
+  early_counts <- seq(0, max(dat$early), by = 1) #in function so we only have regional max
+  late_thresholds <- seq(5, 30, by = 5)
+  
+  grid <- expand_grid(early = early_counts, late_threshold = late_thresholds)
+  
+  grid %>%
+    rowwise() %>%
+    mutate(
+      k      = sum(dat$early >= early & dat$late >= late_threshold),
+      n      = sum(dat$early >= early),
+      cond_prob = if (n == 0) NA_real_ else k / n
+    ) %>%
+    ungroup()
+
+  }
+
+#run per region
+cond_df <- ptwmod2 %>%
+  group_by(region) %>%
+  group_modify(~ cond_prob_func(.x)) %>%
+  ungroup()
+
+
+#add confidence intervals
+cond_df <- cond_df %>%
+  mutate(late_threshold = factor(late_threshold)) %>%
+  group_by(region, late_threshold) %>%
+  mutate(
+    # Wilson
+    centre = (cond_prob + 1.96^2 / (2 * n)) / (1 + 1.96^2 / n),
+    half   = 1.96 * sqrt(cond_prob * (1 - cond_prob) / n + 1.96^2 / (4 * n^2)) / (1 + 1.96^2 / n),
+    wilson_lo = centre - half,
+    wilson_hi = centre + half
+  ) %>%
+  ungroup()
+
+#plot conditional probabilities against early counts, with confidence intervals
+cond_df %>%
+  filter(early < 30, late_threshold %in% c(5, 15, 30)) %>%
+ggplot(aes(early, cond_prob, colour = late_threshold, fill = late_threshold, group = late_threshold)) +
+  geom_ribbon(aes(ymin = wilson_lo, ymax = wilson_hi), alpha = 0.15, colour = NA) +
+  geom_line() +
+  geom_point() +
+  scale_colour_manual(name = "Late threshold",
+                      values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
+  scale_fill_manual(name = "Late threshold",
+                    values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
+  guides(colour = guide_legend(title.position = "top", nrow = 1),
+         fill   = guide_legend(title.position = "top", nrow = 1)) +
+  scale_x_continuous(trans = "log1p", breaks = c(0, 1, 5, 10, 20, 30)) +
+  facet_wrap(~ region) +
+  theme_minimal() +
+ theme(
+    legend.position  = "inside",
+    legend.position.inside = c(0.68, 0.18),
+    legend.direction = "horizontal",
+    legend.key.width  = unit(1.5, "cm"),
+    legend.key.height = unit(0.8, "cm"),
+    legend.text  = element_text(size = 12),
+    legend.title = element_text(size = 13)
+  )  +
+  labs(title = "Conditional probabilities of selected late-thresholds", 
+       y = "Conditional probabilty", 
+       x = "Early counts")
+
+
+
+```
+###heat map
+```{r}
+#"P(Late ≥ Threshold | Early ≥ Threshold)"
+cond_df %>%
+  filter(early < 30) %>%
+  ggplot(aes(early, late_threshold, fill = cond_prob)) +
+  geom_tile(color = "gray") +
+  facet_wrap(~ region) +
+  scale_fill_viridis_c(
+    option = "D",
+    name = "Probability",
+    na.value = "grey90",
+    guide = guide_colorbar(
+      title.position = "top",
+      barwidth = unit(8, "cm"),
+      barheight = unit(0.8, "cm")
+    )
+  ) +
+  labs(
+    title = "P(Late ≥ Threshold | Early ≥ Threshold)",
+    x = "Early Season Count",
+    y = "Late Season Threshold"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = c(.68, .18),
+    legend.direction = "horizontal"
+  )
+```
+
+hypothesis: early season captures predict late season captures. 
+  P(Late ≥ Threshold | Early ≥ Threshold)
+alternative: early season captures do not determine late season captures.
+  P(Late ≥ Threshold | Early < Threshold)
+
+
+##TYPE 2
+```{r}
+##TYPE 2 ERROR "P(Late ≥ threshold | Early < threshold)"##
+cond_prob_func_t2 <- function(dat) {
+
+  early_counts    <- seq(0, max(dat$early), by = 1)
+  late_thresholds <- seq(5, 30, by = 5)
+
+  expand_grid(early = early_counts, late_threshold = late_thresholds) %>%
+    rowwise() %>%
+    mutate(
+      n_low     = sum(dat$early < early),                                 # fields below early threshold
+      k_t2      = sum(dat$early < early & dat$late >= late_threshold),    # low early AND bad late
+      type2 = if (n_low  == 0) NA_real_ else k_t2 / n_low) %>%   # P(late >= L | early < E)
+    ungroup()
+}
+
+t2_df <- ptwmod2 %>%
+  group_by(region) %>%
+  group_modify(~ cond_prob_func_t2(.x)) %>%
+  ungroup()
+
+
+#add confidence intervals
+t2_df <- t2_df %>%
+  mutate(late_threshold = factor(late_threshold)) %>%
+  group_by(region, late_threshold) %>%
+  mutate(
+    # Wilson
+    centre = (type2 + 1.96^2 / (2 * n_low)) / (1 + 1.96^2 / n_low),
+    half   = 1.96 * sqrt(type2 * (1 - type2) / n_low + 1.96^2 / (4 * n_low^2)) / (1 + 1.96^2 / n_low),
+    wilson_lo = centre - half,
+    wilson_hi = centre + half
+  ) %>%
+  ungroup()
+
+#plot type 2 error with confidence intervals
+t2_df %>%
+  filter(early < 30, late_threshold %in% c(5, 15, 30)) %>%
+ggplot(aes(early, type2, colour = late_threshold, fill = late_threshold, group = late_threshold)) +
+  geom_ribbon(aes(ymin = wilson_lo, ymax = wilson_hi), alpha = 0.15, colour = NA) +
+  geom_line() +
+  geom_point() +
+scale_colour_manual(name = "Late threshold",
+                      values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
+  scale_fill_manual(name = "Late threshold",
+                    values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
+  guides(colour = guide_legend(title.position = "top", nrow = 1),
+         fill   = guide_legend(title.position = "top", nrow = 1)) +
+  scale_x_continuous(trans = "log1p", breaks = early_counts) +
+  facet_wrap(~ region) +
+  theme_minimal() +
+ theme(
+    legend.position  = "inside",
+    legend.position.inside = c(0.68, 0.18),
+    legend.direction = "horizontal",
+    legend.key.width  = unit(1.5, "cm"),
+    legend.key.height = unit(0.8, "cm"),
+    legend.text  = element_text(size = 12),
+    legend.title = element_text(size = 13)
+  )
+
+
+```
+
+###heatmap
+```{r}
+#heatmap
+t2_df %>%
+  #mutate(type2 = if_else(n_late < 5, NA_real_, type2)) %>%
+  filter(early <= 30) %>%
+  ggplot(aes(early, late_threshold, fill = type2)) +
+  geom_tile(color = "gray") +
+  facet_wrap(~ region) +
+  scale_fill_viridis_c(
+    option = "D",
+    name = "Probability",
+    na.value = "grey90",
+    guide = guide_colorbar(
+      title.position = "top",
+      barwidth = unit(8, "cm"),
+      barheight = unit(0.8, "cm")
+    )
+  ) +
+  labs(title = "P(Late ≥ threshold | Early < threshold)",
+       x = "Early Season Threshold", 
+       y = "Late Season Threshold") +
+   theme_classic() +
+  theme(
+    legend.position = c(.68, .18),
+    legend.direction = "horizontal"
+  )
+
+```
+
+
+#glm?
+```{r}
+nb_raw <- glm.nb(late ~ early * region,        data = ptwmod2)
+nb_log <- glm.nb(late ~ log1p(early) * region, data = ptwmod2)
+AIC(nb_raw, nb_log)
+summary(nb_log)
+
+#add number of observations on each region = 
+# adda a box, n=, p = , se = 
+#gray background, white
+#make numbers at angles
+#label the thresholds
+#in snake rvier what is thelikely hood that my late season numebr ifs going to proceed the prediction
+#what is the probability that 
+#make the type 2 error glm too
+
+early_range     <- seq(0, 30, by = 5)
+late_thresholds <- seq(5, 30, by = 5)
+
+ggplot(ptwmod2, aes(early, late)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth() +
+  scale_x_continuous(trans = "log1p") +
+  scale_y_continuous(trans = "log1p") +
+  geom_vline(xintercept = early_range,
+             lty = 2, col = "grey50", linewidth = 0.3) +
+  geom_hline(yintercept = late_thresholds,
+             lty = 2, col = "grey50", linewidth = 0.3) +
+  facet_wrap(~ region) +
+  theme_classic()
+
+```
+
+```{r}
+nb_log <- glm.nb(late ~ log1p(early) * region, data = train)
+
+# Prediction grid: early values spanning each region's observed range
+pred_grid <- test %>%
+  group_by(region) %>%
+  reframe(early = seq(0, max(early), length.out = 100))
+
+pred <- predict(nb_log, newdata = pred_grid, type = "link", se.fit = TRUE)
+
+pred_grid <- pred_grid %>%
+  mutate(fit   = exp(pred$fit),
+         lower = exp(pred$fit - 1.96 * pred$se.fit),
+         upper = exp(pred$fit + 1.96 * pred$se.fit))
+
+ggplot(test, aes(early, late, col = region)) +
+  geom_vline(xintercept = early_range, lty = 2, col = "grey50", linewidth = 0.3) +
+  geom_hline(yintercept = late_thresholds[late_thresholds %% 5 == 0],
+             lty = 2, col = "grey50", linewidth = 0.3) +
+  geom_point(alpha = 0.4) +
+ # geom_point(train, aes(early, late)) +
+  geom_ribbon(data = pred_grid,
+              aes(y = fit, ymin = lower, ymax = upper, fill = region),
+              alpha = 0.2, col = NA) +
+  geom_line(data = pred_grid, aes(y = fit), linewidth = 1) +
+  scale_x_continuous(trans = "log1p") +
+  scale_y_continuous(trans = "log1p") +
+  facet_wrap(~ region) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+
+```{r}
+library(MASS)
+nb <- glm.nb(late ~ log1p(early) * region, data = train)
+summary(nb)
+plot(nb)
+
+dat_pred <- test %>%
+  mutate(mu = predict(nb, newdata = test, type = "response")) %>%
+  crossing(late_threshold = late_thresholds) %>%
+  mutate(prob = 1 - pnbinom(late_threshold - 1, mu = mu, size = nb$theta),
+         obs  = as.numeric(late >= late_threshold))
+
+dat_pred2 <- dat_pred %>%
+  left_join(train_base, by = c("region", "late_threshold")) %>%
+  group_by(region, late_threshold) %>%
+  summarise(brier      = mean((prob - obs)^2),
+            brier_base = mean((base_p - obs)^2),
+            skill      = 1 - brier / brier_base,
+            .groups = "drop")
+
+ggplot(dat_pred2,aes(region, skill, col = region)) +
+  #geom_hline(yintercept = 0, lty = 2) +
+  geom_line() + 
+  geom_point() +
+  facet_wrap(~ late_threshold)
+```
