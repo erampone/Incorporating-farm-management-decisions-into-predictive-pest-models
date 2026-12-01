@@ -3,13 +3,16 @@ title: "PTWPMSReviews"
 format: html
 editor: visual
 ---
+
 #add recorded vd flag
+
 ```{r}
 library(tidyverse)
+setwd("C:/dev/Incorporating-farm-management-decisions-into-predictive-pest-models")
 
-ptw_vd <- read.csv("C:/Users/emily/OneDrive - Washington State University (email.wsu.edu)/Papers/popdynamics/ptw_vd.csv")
+ptw_vd <- read.csv("Data/ptw_vd.csv")
 
-aph <- read.csv("C:/Users/emily/OneDrive - Washington State University (email.wsu.edu)/Papers/popdynamics/clean/CLEAN_APHID.csv")
+aph <- read.csv("Data/CLEAN_APHID.csv")
 
 ptw_vd <- ptw_vd %>%
   mutate(row_id = paste0(route_name, SURVEY_DATE),
@@ -22,6 +25,8 @@ aph_vd <- aph %>%
     TRAP_COUNT_RAW == "X" ~ 1,
     TRAP_COUNT_RAW == "VK" ~ 1,
     TRUE ~ 0), 
+    SURVEY_DATE = mdy(SURVEY_DATE),
+    row_id = paste0(FIELD.ID, SURVEY_DATE),
     route_name = paste0(FIELD.ID, year)) %>%
   group_by(route_name) %>%
   mutate(recordedvd = any(recordedvd == 1))
@@ -33,6 +38,7 @@ ptw_vd <- ptw_vd %>%
 ```
 
 #Sensitivity analysis division
+
 ```{r}
 norecvd <- ptw_vd %>%
   filter(recordedvd == FALSE)
@@ -48,7 +54,7 @@ library(tidyverse)
 
 set.seed(59)
 
-ptw <- read.csv("C:/Users/emily/OneDrive/Documents/RamponeDis/Data/ptw_vd.csv")
+ptw <- ptw_vd
 
 # Define the proportion for training set
 train_size <- 0.7 #70% for training
@@ -64,11 +70,218 @@ train_fields <- ptw |>
 training <- ptw |> semi_join(train_fields, by = c("year", "fieldID"))
 testing  <- ptw |> anti_join(train_fields, by = c("year", "fieldID"))
 
-
-
 # Check the sizes
 nrow(training)  
 nrow(testing)   
+
+```
+
+#Cumulative proportions workflow - full season
+```{r}
+library(fitdistrplus)
+###Full season###
+build_cum_full <- function(dat) {
+  dat %>%
+    group_by(fieldID, year) %>%                      # add year if fields recur across seasons
+    arrange(julian, .by_group = TRUE) %>%            # .by_group, not .group_by
+    filter(TRAP_COUNT_COOKED > -1, rel_week > -13, rel_week < 1) %>%
+    filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>%
+    mutate(cumsumcol  = cumsum(TRAP_COUNT_COOKED),
+           cumpropcol = replace_na(cumsumcol / sum(TRAP_COUNT_COOKED), 0),
+           propcol    = TRAP_COUNT_COOKED / sum(TRAP_COUNT_COOKED),
+           first_1    = match(TRUE, cumpropcol >= 1),
+           first_1    = if_else(is.na(first_1), n(), first_1)) %>%
+    filter(row_number() <= first_1) %>%
+    ungroup()
+}
+#RMSE
+rmse <- function(obs, pred) sqrt(mean((obs - pred)^2, na.rm = TRUE))
+
+#fit distributions
+fit_dist <- function(train) {
+  w <- function(x) round(x$propcol * 100)            # same rounding for all three
+
+  dd.g <- fitdist(rep(train$bugDDs, w(train)), "gamma")
+  dd.n <- fitdist(rep(train$bugDDs, w(train)), "norm")
+  dd.w <- fitdist(rep(train$bugDDs, w(train)), "weibull")
+  jd.g <- fitdist(rep(train$julian, w(train)), "gamma")
+  jd.n <- fitdist(rep(train$julian, w(train)), "norm")
+  jd.w <- fitdist(rep(train$julian, w(train)), "weibull")
+  rw.g <- fitdist(rep(train$rel_week + 13, w(train)), "gamma")
+  rw.n <- fitdist(rep(train$rel_week + 13, w(train)), "norm")
+  rw.w <- fitdist(rep(train$rel_week + 13, w(train)), "weibull")
+#create tibble of results
+  tibble(
+    AIC_dd.g = AIC(dd.g),
+    AIC_dd.n = AIC(dd.n),
+    AIC_dd.w = AIC(dd.w),#best
+    AIC_jd.g = AIC(jd.g),
+    AIC_jd.n = AIC(jd.n),
+    AIC_jd.w = AIC(jd.w),#best
+    AIC_rw.g = AIC(rw.g),
+    AIC_rw.n = AIC(rw.n),#best
+    AIC_rw.w = AIC(rw.w)
+  )
+}
+
+check <- fit_dist(training1)
+
+#evaluate fit
+fit_eval <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)            # same rounding for all three
+
+  dd <- fitdist(rep(train$bugDDs, w(train)), "weibull")
+  jd <- fitdist(rep(train$julian, w(train)), "weibull")
+  rw <- fitdist(rep(train$rel_week + 13, w(train)), "norm")
+#create tibble of results
+  tibble(
+    rmse_dd = rmse(test$cumpropcol, pweibull(test$bugDDs, dd$estimate[1], dd$estimate[2])),
+    rmse_jd = rmse(test$cumpropcol, pweibull(test$julian, jd$estimate[1], jd$estimate[2])),
+    rmse_rw = rmse(test$cumpropcol, pnorm(test$rel_week + 13, rw$estimate[1], rw$estimate[2]))
+  )
+}
+
+check <- fit_eval(training1, testing1)
+```
+
+#Cumulative proportions workflow - partial
+```{r}
+library(fitdistrplus)
+#cumulative proportions function
+build_cum_part <- function(dat) {
+  dat %>%
+    group_by(fieldID, year) %>%                     
+    arrange(julian, .by_group = TRUE) %>%     
+    filter(TRAP_COUNT_COOKED > -1, rel_week > -7, rel_week < 1) %>%
+    filter(sum(TRAP_COUNT_COOKED > 0) >= 3) %>%
+    mutate(cumsumcol  = cumsum(TRAP_COUNT_COOKED),
+           cumpropcol = replace_na(cumsumcol / sum(TRAP_COUNT_COOKED), 0),
+           propcol    = TRAP_COUNT_COOKED / sum(TRAP_COUNT_COOKED),
+           first_1    = match(TRUE, cumpropcol >= 1),
+           first_1    = if_else(is.na(first_1), n(), first_1)) %>%
+    filter(row_number() <= first_1) %>%
+    ungroup()
+}
+#RMSE
+rmse <- function(obs, pred) sqrt(mean((obs - pred)^2, na.rm = TRUE))
+#fit distributions
+fit_eval <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)   
+
+  dd <- fitdist(rep(train$bugDDs, w(train)), "weibull")
+  jd <- fitdist(rep(train$julian, w(train)), "norm")
+  rw <- fitdist(rep(train$rel_week + 7, w(train)), "norm")
+
+  tibble(
+    rmse_dd = rmse(test$cumpropcol, pweibull(test$bugDDs, dd$estimate[1], dd$estimate[2])),
+    rmse_jd = rmse(test$cumpropcol, pnorm(test$julian, jd$estimate[1], jd$estimate[2])),
+    rmse_rw = rmse(test$cumpropcol, pnorm(test$rel_week + 7, rw$estimate[1], rw$estimate[2])),
+    n_train_fields = n_distinct(train$fieldID),
+    n_test_fields  = n_distinct(test$fieldID),
+    n_test_obs     = nrow(test)
+  )
+}
+```
+
+##Cumulative proportions with training/testing
+```{r}
+###Full season###
+training1 <- build_cum_full(training)
+testing1 <- build_cum_full(testing)
+
+
+A <- fit_eval(training1, testing1) %>% mutate(scenario = "Train imputed -> test recorded full")
+
+# B. Recorded only: leave-one-year-out within recorded fields
+B <- map_dfr(sort(unique(testing1$year)), function(y)
+       fit_eval(filter(testing1, year != y), filter(testing1, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO) full")
+
+# C. Train on recorded, test on imputed (reverse cross-check)
+C <- fit_eval(training1, testing1) %>% mutate(scenario = "Train recorded -> test imputed full")
+
+##PARTIAL SEASON###
+training2 <- build_cum_part(training)
+testing2 <- build_cum_part(testing)
+
+D <- fit_eval(training2, testing2) %>% mutate(scenario = "Train imputed -> test recorded")
+
+# E. Recorded only: leave-one-year-out within recorded fields
+E <- map_dfr(sort(unique(testing2$year)), function(y)
+       fit_eval(filter(testing2, year != y), filter(testing2, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO)")
+
+# F. Train on recorded, test on imputed (reverse cross-check)
+F <- fit_eval(training2, testing2) %>% mutate(scenario = "Train recorded -> test imputed")
+
+check <- rbind(A, C, D, F)
+
+```
+
+
+#Sensitivity analysis
+```{r}
+imp <- build_cum_full(training1)
+rec <- build_cum_full(testing)
+
+
+check <- bind_rows(A, B, C, D, E, F)
+
+```
+
+#partial
+
+```{r}
+training2 <- build_cum_part(training)
+testing2 <- build_cum_part(testing)
+
+D <- fit_eval(training2, testing2) %>% mutate(scenario = "Train imputed -> test recorded")
+
+# E. Recorded only: leave-one-year-out within recorded fields
+E <- map_dfr(sort(unique(rec$year)), function(y)
+       fit_eval(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO)")
+
+# F. Train on recorded, test on imputed (reverse cross-check)
+F <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
+
+check <- bind_rows(A, B, C, D, E, F)
+
+```
+
+```{r}
+imp <- build_cum(norecvd)
+rec <- build_cum(yesrecvd)
+
+# A. Current design: train imputed, test recorded
+A <- fit_eval(imp, rec) %>% mutate(scenario = "Train imputed -> test recorded")
+
+# B. Recorded only: leave-one-year-out within recorded fields
+B <- map_dfr(sort(unique(rec$year)), function(y)
+       fit_eval(filter(rec, year != y), filter(rec, year == y)) %>% mutate(year = y)) %>%
+  summarise(across(starts_with("rmse"), mean), .groups = "drop") %>%
+  mutate(scenario = "Recorded only (LOYO)")
+
+# C. Train on recorded, test on imputed (reverse cross-check)
+C <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
+
+# D. All fields, LOYO, scored separately by group
+all_cum <- bind_rows(imp %>% mutate(vd = "imputed"), rec %>% mutate(vd = "recorded"))
+D <- map_dfr(sort(unique(all_cum$year)), function(y) {
+  tr <- filter(all_cum, year != y)
+  te <- filter(all_cum, year == y)
+  map_dfr(c("imputed", "recorded"), function(g)
+    fit_eval(tr, filter(te, vd == g)) %>% mutate(vd = g, year = y))
+}) %>%
+  group_by(vd) %>% summarise(across(starts_with("rmse"), mean)) %>%
+  mutate(scenario = paste("All data LOYO, scored on", vd))
+
+check <- bind_rows(A, B, C, D)
+```
+
 
 ```
 
@@ -105,6 +318,7 @@ ptw %>%
 #Full season
 
 ##Cumulative proportions calculate
+
 ```{r}
 ###TRAINING###
 #calculate cumulative proportions for training
@@ -225,7 +439,9 @@ plot.legend <- c("gamma", "Weibull", "Gaussian")
 denscomp(list(fitg_rw, fitw_rw, fitn_rw), legendtext = plot.legend)
 
 ```
+
 ##Predictions
+
 ```{r}
 #calculate predictions using the best fit model from above for degree days, julian days, and relative weeks. 
 
@@ -296,8 +512,8 @@ rmse_rw
 
 ```
 
-#Partial
-##cumulative proportions calculate
+#Partial ##cumulative proportions calculate
+
 ```{r}
 #calculate cumulative proportions based on relative week
 training2 <- training %>%
@@ -350,6 +566,7 @@ testing2 <- testing %>%
 ```
 
 ##Parameter estimation
+
 ```{r}
 library(fitdistrplus)
 
@@ -400,6 +617,7 @@ denscomp(list(fitg_rw, fitw_rw, fitn_rw), legendtext = plot.legend)
 ```
 
 ##Predictions
+
 ```{r}
 ##DEGREE DAYS##
 #preditcions
@@ -489,6 +707,7 @@ ggplot() +
 ```
 
 ##RMSE
+
 ```{r}
 #degree days
 #mean square error #normal
@@ -516,8 +735,9 @@ rmse <- sqrt(mse)
 rmse #0.2068787 #11/23/26
 
 ```
-#Sensitivity analysis
-###Full season
+
+#Sensitivity analysis ###Full season
+
 ```{r}
 build_cum_full <- function(dat) {
   dat %>%
@@ -555,8 +775,8 @@ fit_eval <- function(train, test) {
 
 ```
 
-
 ###partial
+
 ```{r}
 build_cum_part <- function(dat) {
   dat %>%
@@ -593,8 +813,8 @@ fit_eval <- function(train, test) {
 }
 ```
 
-#sensitivity
-#full
+#sensitivity #full
+
 ```{r}
 imp <- build_cum_full(norecvd)
 rec <- build_cum_full(yesrecvd)
@@ -614,8 +834,8 @@ check <- bind_rows(A, B, C, D, E, F)
 
 ```
 
-
 #partial
+
 ```{r}
 imp <- build_cum_part(norecvd)
 rec <- build_cum_part(yesrecvd)
@@ -633,7 +853,6 @@ C <- fit_eval(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
 
 check <- bind_rows(A, B, C)
 ```
-
 
 ```{r}
 imp <- build_cum(norecvd)
@@ -665,8 +884,8 @@ D <- map_dfr(sort(unique(all_cum$year)), function(y) {
 check <- bind_rows(A, B, C, D)
 ```
 
-
 #Conditional probability
+
 ```{r}
 library(tidyverse)
 ptw <- read.csv("C:/Users/emily/OneDrive/Documents/RamponeDis/Data/ptw_vd.csv")
@@ -703,7 +922,8 @@ ptwmod2 <- ptwmod1 %>%
 
 ```
 
-##P(Late ≥ threshold | Early ≥ threshold)
+##P(Late ≥ threshold \| Early ≥ threshold)
+
 ```{r}
 cond_prob_func <- function(dat) {
   
@@ -775,7 +995,9 @@ ggplot(aes(early, cond_prob, colour = late_threshold, fill = late_threshold, gro
 
 
 ```
+
 ###heat map
+
 ```{r}
 #"P(Late ≥ Threshold | Early ≥ Threshold)"
 cond_df %>%
@@ -805,13 +1027,10 @@ cond_df %>%
   )
 ```
 
-hypothesis: early season captures predict late season captures. 
-  P(Late ≥ Threshold | Early ≥ Threshold)
-alternative: early season captures do not determine late season captures.
-  P(Late ≥ Threshold | Early < Threshold)
-
+hypothesis: early season captures predict late season captures. P(Late ≥ Threshold \| Early ≥ Threshold) alternative: early season captures do not determine late season captures. P(Late ≥ Threshold \| Early \< Threshold)
 
 ##TYPE 2
+
 ```{r}
 ##TYPE 2 ERROR "P(Late ≥ threshold | Early < threshold)"##
 cond_prob_func_t2 <- function(dat) {
@@ -877,6 +1096,7 @@ scale_colour_manual(name = "Late threshold",
 ```
 
 ###heatmap
+
 ```{r}
 #heatmap
 t2_df %>%
@@ -906,8 +1126,8 @@ t2_df %>%
 
 ```
 
-
 #glm?
+
 ```{r}
 nb_raw <- glm.nb(late ~ early * region,        data = ptwmod2)
 nb_log <- glm.nb(late ~ log1p(early) * region, data = ptwmod2)
@@ -971,7 +1191,6 @@ ggplot(test, aes(early, late, col = region)) +
   theme_minimal() +
   theme(legend.position = "none")
 ```
-
 
 ```{r}
 library(MASS)
