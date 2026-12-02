@@ -35,6 +35,19 @@ ptw_vd <- ptw_vd %>%
   #group_by(route_name) %>%
   left_join(select(aph_vd, row_id, recordedvd), by = "row_id")
 
+#join ptw counts with the vd data
+ptw_vd <- ptw_vd %>%
+  left_join(dplyr::select(aph_vd, row_id, recordedvd), by = "row_id") %>%
+  group_by(fieldID) %>%
+  mutate(recordedvd = any(recordedvd, na.rm = TRUE)) %>%
+  ungroup()
+
+#how many fields was vd recorded?
+ptw_vd %>%
+  distinct(fieldID, recordedvd) %>%
+  count(recordedvd)
+
+
 ```
 
 #Sensitivity analysis division
@@ -124,7 +137,6 @@ fit_dist_full <- function(train) {
   )
 }
 
-check <- fit_dist_full(training1)
 
 #evaluate fit
 fit_eval_full <- function(train, test) {
@@ -141,7 +153,53 @@ fit_eval_full <- function(train, test) {
   )
 }
 
-check <- fit_eval_full(training1, testing1)
+#calculate cumulative proportions
+training1 <- build_cum_full(training)
+testing1 <- build_cum_full(testing)
+
+#check distributions
+check <- fit_dist_full(training1)
+View(check)
+
+#evaluate
+fulltest.train_rmse <- fit_eval_full(training1, testing1)
+View(fulltest.train_rmse)
+```
+#parameter table
+```{r}
+fit_eval_full_table <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)
+
+  dd <- fitdist(rep(train$bugDDs,       w(train)), "weibull")
+  jd <- fitdist(rep(train$julian,       w(train)), "weibull")
+  rw <- fitdist(rep(train$rel_week + 13, w(train)), "norm")
+
+  # estimates and SEs
+  params <- tibble(
+    scale     = c("Degree days", "Degree days", "Julian days", "Julian days",
+                  "Relative week", "Relative week"),
+    parameter = c(names(dd$estimate), names(jd$estimate), names(rw$estimate)),
+    estimate  = c(dd$estimate, jd$estimate, rw$estimate),
+    se        = c(dd$sd,       jd$sd,       rw$sd)
+  )
+
+  # RMSEs (unchanged)
+  rmse_tbl <- tibble(
+    rmse_dd = rmse(test$cumpropcol, pweibull(test$bugDDs, dd$estimate[1], dd$estimate[2])),
+    rmse_jd = rmse(test$cumpropcol, pweibull(test$julian, jd$estimate[1], jd$estimate[2])),
+    rmse_rw = rmse(test$cumpropcol, pnorm(test$rel_week + 13, rw$estimate[1], rw$estimate[2])),
+    n_train_fields = n_distinct(train$fieldID),
+    n_test_fields  = n_distinct(test$fieldID),
+    n_test_obs     = nrow(test)
+  )
+
+  list(params = params, rmse = rmse_tbl)
+}
+
+res <- fit_eval_full_table(training1, testing1)
+res$params
+res$rmse
+
 ```
 
 #Cumulative proportions workflow - partial
@@ -162,6 +220,9 @@ build_cum_part <- function(dat) {
     filter(row_number() <= first_1) %>%
     ungroup()
 }
+
+
+
 #RMSE
 rmse <- function(obs, pred) sqrt(mean((obs - pred)^2, na.rm = TRUE))
 
@@ -192,7 +253,6 @@ fit_dist_part <- function(train) {
   )
 }
 
-check <- fit_dist_part(training2)
 
 #fit evaluations
 fit_eval_part <- function(train, test) {
@@ -212,11 +272,58 @@ fit_eval_part <- function(train, test) {
   )
 }
 
-check <- fit_eval_part(training2, testing2)
+#calcualte cumulative proportions for the partial data
+training2 <- build_cum_part(training)
+testing2 <- build_cum_part(testing)
+
+check <- fit_dist_part(training2)
+View(check)
+
+parttest.train_rmse <- fit_eval_part(training2, testing2)
+
+fitg_rw <- fitdist(ptwvecrw, "gamma")
+
 ```
+#parameter table
+```{r}
+fit_eval_part_table <- function(train, test) {
+  w <- function(x) round(x$propcol * 100)
+
+  dd <- fitdist(rep(train$bugDDs,       w(train)), "weibull")
+  jd <- fitdist(rep(train$julian,       w(train)), "norm")
+  rw <- fitdist(rep(train$rel_week + 7, w(train)), "norm")
+
+  # estimates and SEs
+  params <- tibble(
+    scale     = c("Degree days", "Degree days", "Julian days", "Julian days",
+                  "Relative week", "Relative week"),
+    parameter = c(names(dd$estimate), names(jd$estimate), names(rw$estimate)),
+    estimate  = c(dd$estimate, jd$estimate, rw$estimate),
+    se        = c(dd$sd,       jd$sd,       rw$sd)
+  )
+
+  # RMSEs (unchanged)
+  rmse_tbl <- tibble(
+    rmse_dd = rmse(test$cumpropcol, pweibull(test$bugDDs, dd$estimate[1], dd$estimate[2])),
+    rmse_jd = rmse(test$cumpropcol, pnorm(test$julian, jd$estimate[1], jd$estimate[2])),
+    rmse_rw = rmse(test$cumpropcol, pnorm(test$rel_week + 7, rw$estimate[1], rw$estimate[2])),
+    n_train_fields = n_distinct(train$fieldID),
+    n_test_fields  = n_distinct(test$fieldID),
+    n_test_obs     = nrow(test)
+  )
+
+  list(params = params, rmse = rmse_tbl)
+}
+
+res <- fit_eval_part_table(training2, testing2)
+res$params
+res$rmse
+```
+
+
+
 ##predictions-partial season
 ```{r}
-
 #predictions
 fit_predictions_part <- function(train, test) {
   w <- function(x) round(x$propcol * 100)
@@ -307,6 +414,8 @@ p <- ggplot() +
         strip.text = element_text(face = "bold", size = 12))
 
 
+125/725
+
 #ggsave("figures/fig_cumulative_proportion.tiff", plot = p,
  #      width = 7, height = 3.5, units = "in", dpi = 600,
   #     compression = "lzw", bg = "white")
@@ -348,7 +457,8 @@ E <- map_dfr(sort(unique(rec$year)), function(y)
 F <- fit_eval_part(rec, imp) %>% mutate(scenario = "Train recorded -> test imputed")
 
 
-check <- rbind(A, B, C, D, E, F)
+check <- rbind(A, C, D, F)
+A
 
 ```
 
@@ -391,7 +501,7 @@ p <- ptw %>%
 
 ```{r}
 library(tidyverse)
-ptw <- read.csv("C:/Users/emily/OneDrive/Documents/RamponeDis/Data/ptw_vd.csv")
+ptw <- read.csv("Data/ptw_vd.csv")
 
 #how many fields will we lose by limiting early season to -12 to -5 weeks to vine death?
 #this will eliminate 2 fields (fields 395 and 400)
@@ -418,14 +528,9 @@ ptwmod2 <- ptwmod1 %>%
   ungroup() %>%
   filter(!is.na(early), !is.na(late))
 
-
-
-
-
-
 ```
 
-##P(Late ≥ threshold \| Early ≥ threshold)
+##P(Late ≥ density \| Early ≥ density)
 
 ```{r}
 cond_prob_func <- function(dat) {
@@ -466,16 +571,120 @@ cond_df <- cond_df %>%
   ) %>%
   ungroup()
 
-#plot conditional probabilities against early counts, with confidence intervals
+#maximum early season counts by region
 cond_df %>%
+  group_by(region) %>%
+  reframe(max(early))
+
+check <- cond_df %>%
+  filter(early <= 30) %>%
+  rename("Number of fields that met the early and late densities" = k, 
+         "Number of fields that met the early density" = n)
+
+#write.csv(check, "condprobfieldcounts.csv", row.names = FALSE)
+
+```
+
+#try binning
+
+```{r}
+early_breaks <- c(seq(0, 30, by = 5), Inf)              # last bin is 30+
+late_breaks  <- c(seq(5, 30, by = 5), Inf)              # last bin is 30+
+
+make_labels <- function(b) {
+  lo <- head(b, -1); hi <- tail(b, -1) - 1
+  ifelse(is.infinite(hi), paste0(lo, "+"), paste0(lo, "-", hi))
+}
+
+cond_prob_bins <- function(dat) {
+  dat <- dat %>%
+    mutate(early_bin = cut(early, early_breaks, right = FALSE,
+                           labels = make_labels(early_breaks)),
+           late_bin  = cut(late,  c(0, late_breaks), right = FALSE,
+                           labels = c("<5", make_labels(late_breaks))))
+
+  dat %>%
+    count(early_bin, late_bin, name = "k", .drop = FALSE) %>%
+    group_by(early_bin) %>%
+    mutate(n = sum(k),
+           cond_prob = if_else(n == 0, NA_real_, k / n)) %>%
+    ungroup()
+}
+
+bins_df <- ptwmod2 %>%
+  group_by(region) %>%
+  group_modify(~ cond_prob_bins(.x)) %>%
+  ungroup()
+
+plot(bins_df)
+
+bins_df %>%
+ # filter(early < 30, late_threshold %in% c(5, 15, 30)) %>%
+ggplot(aes(early_bin, cond_prob, colour = late_bin, fill = late_bin, group = late_bin)) +
+  #geom_ribbon(aes(ymin = wilson_lo, ymax = wilson_hi), alpha = 0.15, colour = NA) +
+  geom_line() +
+  geom_point() +
+  scale_colour_manual(name = "Late density",
+                      values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
+  scale_fill_manual(name = "Late density",
+                    values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
+  guides(colour = guide_legend(title.position = "top", nrow = 1),
+         fill   = guide_legend(title.position = "top", nrow = 1)) +
+ # scale_x_continuous(trans = "log1p", breaks = c(0, 1, 5, 10, 20, 30)) +
+  facet_wrap(~ region) +
+  theme_minimal() +
+ theme(
+    legend.position  = "inside",
+    legend.position.inside = c(0.68, 0.18),
+    legend.direction = "horizontal",
+    legend.key.width  = unit(1.5, "cm"),
+    legend.key.height = unit(0.8, "cm"),
+    legend.text  = element_text(size = 12),
+    legend.title = element_text(size = 13)
+  )  +
+  labs(title = "Conditional probabilities of selected late-densities", 
+       y = "Conditional probabilty", 
+       x = "Early counts")
+
+bins_df %>%
+  ggplot(aes(early_bin, late_bin, fill = cond_prob)) +
+  geom_tile(color = "gray") +
+  facet_wrap(~ region) +
+scale_fill_viridis_c(
+    option = "D",
+    name = "Probability",
+    na.value = "grey90",
+    guide = guide_colorbar(
+      title.position = "top",
+      barwidth = unit(8, "cm"),
+      barheight = unit(0.8, "cm")
+    )
+  ) + 
+ labs(title = "P(Late ≥ density | Early < density)",
+       x = "Early Season Density", 
+       y = "Late Season Density") +
+   theme_classic() +
+  theme(
+    legend.position = c(.68, .18),
+    legend.direction = "horizontal"
+  )
+
+
+```
+
+
+##Plot conditional probability CI
+```{r}
+#plot conditional probabilities against early counts, with confidence intervals
+p <- cond_df %>%
   filter(early < 30, late_threshold %in% c(5, 15, 30)) %>%
 ggplot(aes(early, cond_prob, colour = late_threshold, fill = late_threshold, group = late_threshold)) +
   geom_ribbon(aes(ymin = wilson_lo, ymax = wilson_hi), alpha = 0.15, colour = NA) +
   geom_line() +
   geom_point() +
-  scale_colour_manual(name = "Late threshold",
+  scale_colour_manual(name = "Late density",
                       values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
-  scale_fill_manual(name = "Late threshold",
+  scale_fill_manual(name = "Late density",
                     values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
   guides(colour = guide_legend(title.position = "top", nrow = 1),
          fill   = guide_legend(title.position = "top", nrow = 1)) +
@@ -491,19 +700,21 @@ ggplot(aes(early, cond_prob, colour = late_threshold, fill = late_threshold, gro
     legend.text  = element_text(size = 12),
     legend.title = element_text(size = 13)
   )  +
-  labs(title = "Conditional probabilities of selected late-thresholds", 
+  labs(title = "Conditional probabilities of selected late-densities", 
        y = "Conditional probabilty", 
        x = "Early counts")
 
-
+#ggsave("figures/fig_condprobCIwithlateT.tiff", plot = p,
+ #      width = 7, height = 3.5, units = "in", dpi = 600,
+  #     compression = "lzw", bg = "white")
 
 ```
 
 ###heat map
 
 ```{r}
-#"P(Late ≥ Threshold | Early ≥ Threshold)"
-cond_df %>%
+#"P(Late ≥ Density | Early ≥ Density)"
+p <- cond_df %>%
   filter(early < 30) %>%
   ggplot(aes(early, late_threshold, fill = cond_prob)) +
   geom_tile(color = "gray") +
@@ -519,23 +730,25 @@ cond_df %>%
     )
   ) +
   labs(
-    title = "P(Late ≥ Threshold | Early ≥ Threshold)",
+    title = "P(Late ≥ Density | Early ≥ Density)",
     x = "Early Season Count",
-    y = "Late Season Threshold"
+    y = "Late Season Density"
   ) +
   theme_minimal() +
   theme(
     legend.position = c(.68, .18),
     legend.direction = "horizontal"
   )
-```
 
-hypothesis: early season captures predict late season captures. P(Late ≥ Threshold \| Early ≥ Threshold) alternative: early season captures do not determine late season captures. P(Late ≥ Threshold \| Early \< Threshold)
+#ggsave("figures/fig_heatmap.tiff", plot = p,
+ #      width = 7, height = 3.5, units = "in", dpi = 600,
+  #     compression = "lzw", bg = "white")
+```
 
 ##TYPE 2
 
 ```{r}
-##TYPE 2 ERROR "P(Late ≥ threshold | Early < threshold)"##
+##TYPE 2 ERROR "P(Late ≥ Density | Early < Density)"##
 cond_prob_func_t2 <- function(dat) {
 
   early_counts    <- seq(0, max(dat$early), by = 1)
@@ -570,19 +783,19 @@ t2_df <- t2_df %>%
   ungroup()
 
 #plot type 2 error with confidence intervals
-t2_df %>%
+p <- t2_df %>%
   filter(early < 30, late_threshold %in% c(5, 15, 30)) %>%
 ggplot(aes(early, type2, colour = late_threshold, fill = late_threshold, group = late_threshold)) +
   geom_ribbon(aes(ymin = wilson_lo, ymax = wilson_hi), alpha = 0.15, colour = NA) +
   geom_line() +
   geom_point() +
-scale_colour_manual(name = "Late threshold",
+scale_colour_manual(name = "Late density",
                       values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
-  scale_fill_manual(name = "Late threshold",
+  scale_fill_manual(name = "Late density",
                     values = c("5" = "#1b9e77", "15" = "#E69F00", "30" = "#56B4E9")) +
   guides(colour = guide_legend(title.position = "top", nrow = 1),
          fill   = guide_legend(title.position = "top", nrow = 1)) +
-  scale_x_continuous(trans = "log1p", breaks = early_counts) +
+  #scale_x_continuous(trans = "log1p", breaks = early) +
   facet_wrap(~ region) +
   theme_minimal() +
  theme(
@@ -595,6 +808,9 @@ scale_colour_manual(name = "Late threshold",
     legend.title = element_text(size = 13)
   )
 
+#ggsave("figures/fig_CI.tiff", plot = p,
+ #      width = 7, height = 3.5, units = "in", dpi = 600,
+  #     compression = "lzw", bg = "white")
 
 ```
 
@@ -602,7 +818,7 @@ scale_colour_manual(name = "Late threshold",
 
 ```{r}
 #heatmap
-t2_df %>%
+p <- t2_df %>%
   #mutate(type2 = if_else(n_late < 5, NA_real_, type2)) %>%
   filter(early <= 30) %>%
   ggplot(aes(early, late_threshold, fill = type2)) +
@@ -618,106 +834,18 @@ t2_df %>%
       barheight = unit(0.8, "cm")
     )
   ) +
-  labs(title = "P(Late ≥ threshold | Early < threshold)",
-       x = "Early Season Threshold", 
-       y = "Late Season Threshold") +
+  labs(title = "P(Late ≥ Density | Early < Density)",
+       x = "Early Season Density", 
+       y = "Late Season Density") +
    theme_classic() +
   theme(
     legend.position = c(.68, .18),
     legend.direction = "horizontal"
   )
 
-```
-
-#glm?
-
-```{r}
-nb_raw <- glm.nb(late ~ early * region,        data = ptwmod2)
-nb_log <- glm.nb(late ~ log1p(early) * region, data = ptwmod2)
-AIC(nb_raw, nb_log)
-summary(nb_log)
-
-#add number of observations on each region = 
-# adda a box, n=, p = , se = 
-#gray background, white
-#make numbers at angles
-#label the thresholds
-#in snake rvier what is thelikely hood that my late season numebr ifs going to proceed the prediction
-#what is the probability that 
-#make the type 2 error glm too
-
-early_range     <- seq(0, 30, by = 5)
-late_thresholds <- seq(5, 30, by = 5)
-
-ggplot(ptwmod2, aes(early, late)) +
-  geom_point(alpha = 0.3) +
-  geom_smooth() +
-  scale_x_continuous(trans = "log1p") +
-  scale_y_continuous(trans = "log1p") +
-  geom_vline(xintercept = early_range,
-             lty = 2, col = "grey50", linewidth = 0.3) +
-  geom_hline(yintercept = late_thresholds,
-             lty = 2, col = "grey50", linewidth = 0.3) +
-  facet_wrap(~ region) +
-  theme_classic()
+#ggsave("figures/fig_heatmapt2.tiff", plot = p,
+ #      width = 7, height = 3.5, units = "in", dpi = 600,
+  #     compression = "lzw", bg = "white")
 
 ```
 
-```{r}
-nb_log <- glm.nb(late ~ log1p(early) * region, data = train)
-
-# Prediction grid: early values spanning each region's observed range
-pred_grid <- test %>%
-  group_by(region) %>%
-  reframe(early = seq(0, max(early), length.out = 100))
-
-pred <- predict(nb_log, newdata = pred_grid, type = "link", se.fit = TRUE)
-
-pred_grid <- pred_grid %>%
-  mutate(fit   = exp(pred$fit),
-         lower = exp(pred$fit - 1.96 * pred$se.fit),
-         upper = exp(pred$fit + 1.96 * pred$se.fit))
-
-ggplot(test, aes(early, late, col = region)) +
-  geom_vline(xintercept = early_range, lty = 2, col = "grey50", linewidth = 0.3) +
-  geom_hline(yintercept = late_thresholds[late_thresholds %% 5 == 0],
-             lty = 2, col = "grey50", linewidth = 0.3) +
-  geom_point(alpha = 0.4) +
- # geom_point(train, aes(early, late)) +
-  geom_ribbon(data = pred_grid,
-              aes(y = fit, ymin = lower, ymax = upper, fill = region),
-              alpha = 0.2, col = NA) +
-  geom_line(data = pred_grid, aes(y = fit), linewidth = 1) +
-  scale_x_continuous(trans = "log1p") +
-  scale_y_continuous(trans = "log1p") +
-  facet_wrap(~ region) +
-  theme_minimal() +
-  theme(legend.position = "none")
-```
-
-```{r}
-library(MASS)
-nb <- glm.nb(late ~ log1p(early) * region, data = train)
-summary(nb)
-plot(nb)
-
-dat_pred <- test %>%
-  mutate(mu = predict(nb, newdata = test, type = "response")) %>%
-  crossing(late_threshold = late_thresholds) %>%
-  mutate(prob = 1 - pnbinom(late_threshold - 1, mu = mu, size = nb$theta),
-         obs  = as.numeric(late >= late_threshold))
-
-dat_pred2 <- dat_pred %>%
-  left_join(train_base, by = c("region", "late_threshold")) %>%
-  group_by(region, late_threshold) %>%
-  summarise(brier      = mean((prob - obs)^2),
-            brier_base = mean((base_p - obs)^2),
-            skill      = 1 - brier / brier_base,
-            .groups = "drop")
-
-ggplot(dat_pred2,aes(region, skill, col = region)) +
-  #geom_hline(yintercept = 0, lty = 2) +
-  geom_line() + 
-  geom_point() +
-  facet_wrap(~ late_threshold)
-```
