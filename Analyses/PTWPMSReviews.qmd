@@ -363,9 +363,9 @@ scale_levels <- c("Degree days", "Julian days", "Relative week")
 # 1. Training and testing points in long format
 long_points <- function(dat, set) {
   bind_rows(
-    tibble(scale = "Degree days",   time = dat$bugDDs,       cumprop = dat$cumpropcol),
-    tibble(scale = "Julian days",   time = dat$julian,       cumprop = dat$cumpropcol),
-    tibble(scale = "Relative week", time = dat$rel_week,     cumprop = dat$cumpropcol)
+    tibble(scale = "Degree days",   time = dat$bugDDs,   cumprop = dat$cumpropcol, region = dat$region),
+    tibble(scale = "Julian days",   time = dat$julian,   cumprop = dat$cumpropcol, region = dat$region),
+    tibble(scale = "Relative week", time = dat$rel_week, cumprop = dat$cumpropcol, region = dat$region)
   ) %>% mutate(set = set)
 }
 
@@ -414,11 +414,42 @@ p <- ggplot() +
         strip.text = element_text(face = "bold", size = 12))
 
 
-125/725
-
 #ggsave("figures/fig_cumulative_proportion.tiff", plot = p,
  #      width = 7, height = 3.5, units = "in", dpi = 600,
   #     compression = "lzw", bg = "white")
+
+
+#plot by region
+pts_rw <- points_df %>% filter(scale == "Relative week")
+
+curve_rw <- curve_df %>%
+  filter(scale == "Relative week") %>%
+  distinct(time, pred_props) %>%
+  arrange(time) %>%
+  crossing(region = unique(pts_rw$region))
+
+p <- ggplot() +
+  geom_point(data = pts_rw,
+             aes(time, cumprop, colour = set, shape = set, alpha = set),
+             position = position_jitter(width = 0.1, height = 0)) +
+  geom_line(data = curve_rw, aes(time, pred_props),
+            colour = "black", linewidth = 0.8) +
+  facet_wrap(~ region) +
+  scale_x_continuous(breaks = -6:0) +
+  scale_colour_manual(values = c(Training = "darkgoldenrod", Testing = "cornflowerblue")) +
+  scale_shape_manual(values = c(Training = 8, Testing = 16)) +
+  scale_alpha_manual(values = c(Training = 0.4, Testing = 0.8)) +
+  labs(x = "Weeks relative to vine death", y = "Cumulative proportion of captures",
+       colour = NULL, shape = NULL, alpha = NULL) +
+  theme_classic() +
+  theme(legend.position = "bottom",
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 12))
+
+#ggsave("figures/fig_cumprop_part_byregion.tiff", plot = p,
+ #      width = 7, height = 3.5, units = "in", dpi = 600,
+  #     compression = "lzw", bg = "white")
+
 ```
 
 
@@ -458,7 +489,12 @@ F <- fit_eval_part(rec, imp) %>% mutate(scenario = "Train recorded -> test imput
 
 
 check <- rbind(A, C, D, F)
+View(check)
 A
+B
+C
+F
+D
 
 ```
 
